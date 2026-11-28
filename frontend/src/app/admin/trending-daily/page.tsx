@@ -1,9 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { SortHeader, type SortDir } from "@/components/admin/SortHeader";
 import { adminFetch, API_BASE } from "@/lib/api";
+import {
+  defaultSortDir,
+  sortPositioningRows,
+  type PositioningSortColumn,
+} from "@/lib/positioningSort";
 
 type PipelineSettings = {
   trend_window_days: number;
@@ -68,6 +74,22 @@ export default function TrendingDailyPage() {
   const [insights, setInsights] = useState<PositioningInsight[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sortColumn, setSortColumn] = useState<PositioningSortColumn | null>(null);
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+
+  const sortedInsights = useMemo(
+    () => (sortColumn ? sortPositioningRows(insights, sortColumn, sortDir) : insights),
+    [insights, sortColumn, sortDir],
+  );
+
+  function toggleSort(column: PositioningSortColumn) {
+    if (sortColumn === column) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortColumn(column);
+      setSortDir(defaultSortDir(column));
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -190,13 +212,34 @@ export default function TrendingDailyPage() {
               <table className="w-full min-w-[800px] text-left text-sm">
                 <thead className="bg-gray-900 text-xs uppercase tracking-wide text-gray-500">
                   <tr>
-                    <th className="px-3 py-3">Topic</th>
-                    <th className="px-3 py-3">Domain</th>
-                    <th className="px-3 py-3 text-right">Last {tw}d</th>
-                    <th className="px-3 py-3 text-right">Prior {pw}d</th>
-                    <th className="px-3 py-3">Trend</th>
-                    <th className="px-3 py-3">Label</th>
-                    <th className="min-w-[200px] px-3 py-3">Note</th>
+                    <SortHeader label="Topic" column="name" sortColumn={sortColumn} sortDir={sortDir} onSort={toggleSort} />
+                    <SortHeader label="Domain" column="domain" sortColumn={sortColumn} sortDir={sortDir} onSort={toggleSort} />
+                    <SortHeader
+                      label={`Last ${tw}d`}
+                      column="primary"
+                      sortColumn={sortColumn}
+                      sortDir={sortDir}
+                      onSort={toggleSort}
+                      align="right"
+                    />
+                    <SortHeader
+                      label={`Prior ${pw}d`}
+                      column="prior"
+                      sortColumn={sortColumn}
+                      sortDir={sortDir}
+                      onSort={toggleSort}
+                      align="right"
+                    />
+                    <SortHeader label="Trend" column="trend" sortColumn={sortColumn} sortDir={sortDir} onSort={toggleSort} />
+                    <SortHeader label="Label" column="label" sortColumn={sortColumn} sortDir={sortDir} onSort={toggleSort} />
+                    <SortHeader
+                      label="Note"
+                      column="note"
+                      sortColumn={sortColumn}
+                      sortDir={sortDir}
+                      onSort={toggleSort}
+                      className="min-w-[200px]"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800 bg-gray-950">
@@ -207,7 +250,7 @@ export default function TrendingDailyPage() {
                       </td>
                     </tr>
                   ) : (
-                    insights.map((row) => (
+                    sortedInsights.map((row) => (
                       <tr key={row.topic_id} className="hover:bg-gray-900/40">
                         <td className="px-3 py-3">
                           <Link

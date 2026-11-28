@@ -13,6 +13,7 @@ import {
 } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { SortHeader } from "@/components/admin/SortHeader";
 import { adminFetch, API_BASE } from "@/lib/api";
 import { domainBadgeClass } from "@/lib/domains";
 
@@ -368,45 +369,6 @@ function SubdomainPill({ text }: { text: string | null | undefined }) {
     >
       {s}
     </span>
-  );
-}
-
-function SortHeader({
-  label,
-  column,
-  sortColumn,
-  sortDir,
-  onSort,
-  headerTitle,
-}: {
-  label: string;
-  column: SortColumn;
-  sortColumn: SortColumn;
-  sortDir: "asc" | "desc";
-  onSort: (c: SortColumn) => void;
-  /** Optional: longer hint for column meaning (shown on hover over header). */
-  headerTitle?: string;
-}) {
-  const active = sortColumn === column;
-  return (
-    <th className="px-3 py-3">
-      <button
-        type="button"
-        title={headerTitle}
-        onClick={(e) => {
-          e.stopPropagation();
-          onSort(column);
-        }}
-        className={`inline-flex items-center gap-1 font-semibold uppercase tracking-wide hover:text-gray-300 ${
-          active ? "text-indigo-300" : "text-gray-500"
-        }`}
-      >
-        {label}
-        <span className="text-[10px] tabular-nums" aria-hidden>
-          {active ? (sortDir === "asc" ? "↑" : "↓") : "↕"}
-        </span>
-      </button>
-    </th>
   );
 }
 

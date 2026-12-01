@@ -301,7 +301,7 @@ export default function AdminHubSpotPage() {
             <Link href="/admin/subscribers" className="underline" style={{ color: ACCENT }}>
               Subscribers
             </Link>
-            . A public contact-form submission upserts a contact and company, then opens a new deal when both deal env ids are set. It does not join the newsletter list. Tune cadence via env:&nbsp;<code className="text-gray-500">HUBSPOT_BATCH_*</code> — see{" "}
+            . A public contact-form submission upserts a contact and company, opens a new deal (the pinned pipeline/stage ids, or Engagement → Pre-Engagement by name), and attaches a note with the form text. It does not join the newsletter list. Tune cadence via env:&nbsp;<code className="text-gray-500">HUBSPOT_BATCH_*</code> — see{" "}
             <Link href="/admin/jobs" className="underline" style={{ color: ACCENT }}>
               System Jobs
             </Link>

@@ -127,18 +127,18 @@ Every real submission is first saved to the `contact_submissions` table: all for
 
 Each submission:
 
-1. Upserts a **contact** by email (name, phone, company, job title, industry). It does not set `pulse_subscribed`, `pulse_domains`, or `pulse_role`, and it does not add the person to the newsletter list.
+1. Upserts a **contact** by email (name, phone, company, job title, industry). It does not set `pulse_subscribed`, `pulse_domains`, or `pulse_role`, and it does not add the person to the newsletter list. A **brand-new** contact also gets `source` = `Inbound Contact Form` and `source_campaign` = `Contact Initiated`; existing contacts keep their source. (Newsletter signups set `source` = `Newsletter Subscriber` on brand-new contacts the same way.)
 2. Finds a **company** with that exact name, or creates one, and associates it to the contact. Public mailboxes (`gmail.com` and similar) do not set the company domain.
-3. Creates a **new deal** every time (a repeat submission does not update an open deal) on the pipeline and stage below, associated to the contact and the company.
+3. Creates a **new deal** every time (a repeat submission does not update an open deal) with `engagement_source` = `Contact Initiated`, associated to the contact and the company.
+4. Adds a **note** titled "Website contact form submission" with every field and the full message, attached to the deal and the contact (shows under Activities on both).
 
-Set these on the API service (local `.env` and Railway), then restart the API:
+If HubSpot rejects a source field (unknown property or a dropdown value that doesn't match), the record is created without it and the sync-log row's notes say which field and why. A failed note never removes the deal.
 
-- `HUBSPOT_CONTACT_DEAL_PIPELINE_ID` — the Connected deal pipeline
-- `HUBSPOT_CONTACT_DEAL_STAGE_ID` — that pipeline's first open stage
+**Pipeline and stage:** by default the deal goes to the pipeline labelled **Engagement** (or "Engagement Pipeline") at the stage **Pre-Engagement**, found by name on each submission. To pin exact ids instead, set both `HUBSPOT_CONTACT_DEAL_PIPELINE_ID` and `HUBSPOT_CONTACT_DEAL_STAGE_ID`. To use different names, set `HUBSPOT_CONTACT_DEAL_PIPELINE_NAME` / `HUBSPOT_CONTACT_DEAL_STAGE_NAME`. If nothing matches, the contact and company are still upserted, the operation is `deal_skipped_no_pipeline`, and the notes list the pipelines (or stages) HubSpot returned.
 
-If either id is empty, the contact and company are still upserted and the log operation is `deal_skipped_no_pipeline`.
+Source values and property names are settings too: `HUBSPOT_NEW_CONTACT_SOURCE_PROPERTY` / `HUBSPOT_NEW_CONTACT_CAMPAIGN_PROPERTY` (and their `_VALUE`s), `HUBSPOT_CONTACT_FORM_SOURCE_VALUE`, `HUBSPOT_DEAL_ENGAGEMENT_SOURCE_PROPERTY` / `_VALUE`. A blank property name skips that field.
 
-The private app behind `HUBSPOT_API_KEY` needs these scopes in addition to contacts read/write:
+The private app behind `HUBSPOT_API_KEY` needs these scopes in addition to contacts read/write (notes are written under the contacts and deals scopes):
 
 - `crm.objects.deals.read`
 - `crm.objects.deals.write`

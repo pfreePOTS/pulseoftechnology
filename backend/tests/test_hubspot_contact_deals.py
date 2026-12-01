@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from hubspot.crm.pipelines import Pipeline, PipelineStage
 
 from ..services import hubspot_contact_deals as deals
 
@@ -251,3 +252,119 @@ class TestCompanyAndDeal:
         assert "operation=deal_created" in line
         assert "hubspot_deal_id=d1" in line
         assert "cloud migration" not in line
+
+
+def _api_error(reason: str):
+    from hubspot.crm.contacts.exceptions import ApiException
+
+    return ApiException(status=400, reason=reason)
+
+
+def _pipelines(*pipelines):
+    return MagicMock(
+        results=[
+            Pipeline(
+                id=pid,
+                label=label,
+                stages=[PipelineStage(id=sid, label=slabel) for sid, slabel in stages],
+            )
+            for pid, label, stages in pipelines
+        ]
+    )
+
+
+class TestSourceFields:
+    def test_new_contact_gets_inbound_contact_form_source(self, hs):
+        deals.submit_contact_form_to_hubspot(**FORM)
+        props = _contact_props(hs)
+        assert props["source"] == "Inbound Contact Form"
+        assert props["source_campaign"] == "Contact Initiated"
+
+    def test_existing_contact_keeps_its_source(self, hs):
+        hs.client.crm.contacts.search_api.do_search.return_value = _search(1, "c-existing")
+        deals.submit_contact_form_to_hubspot(**FORM)
+        updated = hs.client.crm.contacts.basic_api.update.call_args.args[1].properties
+        assert "source" not in updated
+        assert "source_campaign" not in updated
+
+    def test_rejected_contact_source_still_creates_contact(self, hs):
+        hs.client.crm.contacts.basic_api.create.side_effect = [
+            _api_error("Property values were not valid"),
+            MagicMock(id="c1"),
+        ]
+        assert deals.submit_contact_form_to_hubspot(**FORM) is True
+        retry = hs.client.crm.contacts.basic_api.create.call_args_list[1].args[0].properties
+        assert "source" not in retry
+        assert retry["email"] == "jane@acme.com"
+        log = hs.logs[-1]
+        assert log["operation"] == "deal_created"
+        assert "Property values were not valid" in log["error_message"]
+
+    def test_deal_gets_engagement_source(self, hs):
+        deals.submit_contact_form_to_hubspot(**FORM)
+        assert _deal_props(hs)["engagement_source"] == "Contact Initiated"
+
+    def test_rejected_engagement_source_still_creates_deal(self, hs):
+        hs.client.crm.deals.basic_api.create.side_effect = [
+            _api_error("engagement_source invalid"),
+            MagicMock(id="d1"),
+        ]
+        assert deals.submit_contact_form_to_hubspot(**FORM) is True
+        retry = hs.client.crm.deals.basic_api.create.call_args_list[1].args[0].properties
+        assert "engagement_source" not in retry
+        assert retry["dealstage"] == "stage-new"
+        log = hs.logs[-1]
+        assert log["hubspot_deal_id"] == "d1"
+        assert "engagement_source invalid" in log["error_message"]
+
+
+class TestPipelineByName:
+    def test_deal_goes_to_engagement_pipeline_pre_engagement_stage(self, hs, monkeypatch):
+        monkeypatch.setattr(deals.settings, "hubspot_contact_deal_pipeline_id", "")
+        monkeypatch.setattr(deals.settings, "hubspot_contact_deal_stage_id", "")
+        hs.client.crm.pipelines.pipelines_api.get_all.return_value = _pipelines(
+            ("default", "Sales Pipeline", [("s1", "Appointment scheduled")]),
+            ("p-eng", "Engagement Pipeline", [("e1", "Discovery"), ("e2", "Pre-Engagement")]),
+        )
+        assert deals.submit_contact_form_to_hubspot(**FORM) is True
+        hs.client.crm.pipelines.pipelines_api.get_all.assert_called_once_with("deals")
+        props = _deal_props(hs)
+        assert props["pipeline"] == "p-eng"
+        assert props["dealstage"] == "e2"
+
+    def test_missing_pipeline_name_skips_deal_and_lists_what_exists(self, hs, monkeypatch):
+        monkeypatch.setattr(deals.settings, "hubspot_contact_deal_pipeline_id", "")
+        monkeypatch.setattr(deals.settings, "hubspot_contact_deal_stage_id", "")
+        hs.client.crm.pipelines.pipelines_api.get_all.return_value = _pipelines(
+            ("default", "Sales Pipeline", [("s1", "Appointment scheduled")]),
+        )
+        assert deals.submit_contact_form_to_hubspot(**FORM) is False
+        hs.client.crm.deals.basic_api.create.assert_not_called()
+        log = hs.logs[-1]
+        assert log["operation"] == "deal_skipped_no_pipeline"
+        assert "Engagement" in log["error_message"]
+        assert "Sales Pipeline" in log["error_message"]
+
+
+class TestFormNote:
+    def test_note_with_form_text_is_attached_to_deal_and_contact(self, hs):
+        hs.client.crm.objects.notes.basic_api.create.return_value = MagicMock(id="n1")
+        deals.submit_contact_form_to_hubspot(**{**FORM, "message": "Line one\n<b>Line two</b>"})
+        note = hs.client.crm.objects.notes.basic_api.create.call_args.args[0]
+        body = note.properties["hs_note_body"]
+        assert "Website contact form submission" in body
+        assert "Line one<br>&lt;b&gt;Line two&lt;/b&gt;" in body
+        assert "jane@acme.com" in body
+        assert "555-0100" in body
+        assert note.properties["hs_timestamp"]
+        targets = {(a.to.id, a.types[0].association_type_id) for a in note.associations}
+        assert targets == {("d1", 214), ("c1", 202)}
+        assert hs.logs[-1]["operation"] == "deal_created"
+
+    def test_note_failure_keeps_the_deal(self, hs):
+        hs.client.crm.objects.notes.basic_api.create.side_effect = RuntimeError("notes scope")
+        assert deals.submit_contact_form_to_hubspot(**FORM) is True
+        log = hs.logs[-1]
+        assert log["operation"] == "deal_created"
+        assert log["hubspot_deal_id"] == "d1"
+        assert "notes scope" in log["error_message"]

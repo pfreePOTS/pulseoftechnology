@@ -130,6 +130,80 @@ class TestSyncNewContact:
         assert input_obj.properties["email"] == "jane@corp.com"
 
 
+class TestNewContactSource:
+    def _create_client(self) -> MagicMock:
+        mock_client = MagicMock()
+        mock_client.crm.contacts.search_api.do_search.return_value = _search_result(0)
+        mock_client.crm.contacts.basic_api.create.return_value = MagicMock(id="55")
+        return mock_client
+
+    def test_new_contact_gets_newsletter_source_and_campaign(self):
+        mock_client = self._create_client()
+        with (
+            patch.object(hubspot_sync, "_get_hs_client", return_value=mock_client),
+            patch.object(hubspot_sync.settings, "hubspot_api_key", "fake-key"),
+        ):
+            assert hubspot_sync.sync_subscriber_to_hubspot(_sub()) is True
+
+        props = mock_client.crm.contacts.basic_api.create.call_args.args[0].properties
+        assert props["source"] == "Newsletter Subscriber"
+        assert props["source_campaign"] == "Contact Initiated"
+
+    def test_existing_contact_keeps_its_source(self):
+        mock_client = MagicMock()
+        mock_client.crm.contacts.search_api.do_search.return_value = _search_result(1, "77")
+        with (
+            patch.object(hubspot_sync, "_get_hs_client", return_value=mock_client),
+            patch.object(hubspot_sync.settings, "hubspot_api_key", "fake-key"),
+        ):
+            hubspot_sync.sync_subscriber_to_hubspot(_sub())
+
+        props = mock_client.crm.contacts.basic_api.update.call_args.args[1].properties
+        assert "source" not in props
+        assert "source_campaign" not in props
+
+    def test_property_names_and_values_come_from_settings(self):
+        mock_client = self._create_client()
+        with (
+            patch.object(hubspot_sync, "_get_hs_client", return_value=mock_client),
+            patch.object(hubspot_sync.settings, "hubspot_api_key", "fake-key"),
+            patch.object(hubspot_sync.settings, "hubspot_new_contact_source_property", "lead_src"),
+            patch.object(hubspot_sync.settings, "hubspot_new_contact_campaign_property", ""),
+        ):
+            hubspot_sync.sync_subscriber_to_hubspot(_sub())
+
+        props = mock_client.crm.contacts.basic_api.create.call_args.args[0].properties
+        assert props["lead_src"] == "Newsletter Subscriber"
+        assert "source_campaign" not in props
+        assert "source" not in props
+
+    def test_rejected_source_still_creates_contact_and_logs_error(self):
+        from hubspot.crm.contacts.exceptions import ApiException
+
+        mock_client = self._create_client()
+        mock_client.crm.contacts.basic_api.create.side_effect = [
+            ApiException(status=400, reason="Property values were not valid"),
+            MagicMock(id="56"),
+        ]
+        with (
+            patch.object(hubspot_sync, "_get_hs_client", return_value=mock_client),
+            patch.object(hubspot_sync.settings, "hubspot_api_key", "fake-key"),
+            patch.object(hubspot_sync, "_persist_sync_log") as mock_log,
+        ):
+            assert hubspot_sync.sync_subscriber_to_hubspot(_sub()) is True
+
+        calls = mock_client.crm.contacts.basic_api.create.call_args_list
+        assert len(calls) == 2
+        retry_props = calls[1].args[0].properties
+        assert "source" not in retry_props
+        assert retry_props["email"] == "jane@corp.com"
+        logged = mock_log.call_args.kwargs
+        assert logged["operation"] == "created_no_source"
+        assert logged["success"] is True
+        assert logged["hubspot_contact_id"] == "56"
+        assert "Property values were not valid" in logged["error_message"]
+
+
 # ---------------------------------------------------------------------------
 # sync_subscriber_to_hubspot — existing contact
 # ---------------------------------------------------------------------------

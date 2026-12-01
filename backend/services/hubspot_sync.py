@@ -10,6 +10,9 @@ Custom HubSpot properties required (create these in HubSpot Settings → Propert
 
 Standard HubSpot properties used (exist by default):
   - email, firstname, lastname, industry (comma-separated when multiple)
+
+New contacts only: source / source_campaign (names and values from HUBSPOT_NEW_CONTACT_*).
+Existing contacts keep whatever source they already have.
 """
 
 from __future__ import annotations
@@ -79,6 +82,24 @@ def _build_properties(subscriber: Subscriber) -> dict[str, str]:
         "pulse_domains": ",".join(subscriber.domains or []),
         "pulse_subscribed": "true" if subscriber.is_active else "false",
         "pulse_role": ", ".join(role_names),
+    }
+
+
+def _new_contact_source_properties() -> dict[str, str]:
+    pairs = (
+        (
+            settings.hubspot_new_contact_source_property,
+            settings.hubspot_new_contact_source_value,
+        ),
+        (
+            settings.hubspot_new_contact_campaign_property,
+            settings.hubspot_new_contact_campaign_value,
+        ),
+    )
+    return {
+        name.strip(): value.strip()
+        for name, value in pairs
+        if (name or "").strip() and (value or "").strip()
     }
 
 
@@ -249,8 +270,27 @@ def sync_subscriber_to_hubspot(subscriber: Subscriber, *, source: str = "unknown
                 error_message=None,
             )
         else:
-            create_input = SimplePublicObjectInputForCreate(properties=properties)
-            created = client.crm.contacts.basic_api.create(create_input)
+            create_props = {**properties, **_new_contact_source_properties()}
+            operation = "created"
+            source_error: str | None = None
+            try:
+                created = client.crm.contacts.basic_api.create(
+                    SimplePublicObjectInputForCreate(properties=create_props)
+                )
+            except ApiException as e:
+                if create_props == properties or e.status != 400:
+                    raise
+                logger.warning(
+                    "HubSpot rejected source fields for %s — creating without them: %s",
+                    email,
+                    e,
+                )
+                source_error = str(e)[:2000]
+                create_props = properties
+                operation = "created_no_source"
+                created = client.crm.contacts.basic_api.create(
+                    SimplePublicObjectInputForCreate(properties=create_props)
+                )
             logger.info("HubSpot contact created: %s (id=%s)", email, created.id)
             _newsletter_list_sync_after_upsert(
                 client,
@@ -261,11 +301,11 @@ def sync_subscriber_to_hubspot(subscriber: Subscriber, *, source: str = "unknown
                 subscriber_id=subscriber_id_val,
                 email=email,
                 source=source,
-                operation="created",
+                operation=operation,
                 success=True,
                 hubspot_contact_id=str(created.id),
-                payload=properties,
-                error_message=None,
+                payload=create_props,
+                error_message=source_error,
             )
         return True
     except ApiException as e:

@@ -107,9 +107,16 @@ class Settings(BaseSettings):
     hubspot_new_contact_source_value: str = "Newsletter Subscriber"
     hubspot_new_contact_campaign_property: str = "source_campaign"
     hubspot_new_contact_campaign_value: str = "Contact Initiated"
-    # Contact-form deals. Empty values skip deal create; contact and company upserts still run.
+    # Contact-form deals. Ids win when both are set; otherwise the pipeline and stage are found
+    # by label. If neither resolves, deal create is skipped and contact/company upserts still run.
     hubspot_contact_deal_pipeline_id: str = ""
     hubspot_contact_deal_stage_id: str = ""
+    hubspot_contact_deal_pipeline_name: str = "Engagement"
+    hubspot_contact_deal_stage_name: str = "Pre-Engagement"
+    # Source on brand-new contacts from the contact form (campaign uses the new-contact settings).
+    hubspot_contact_form_source_value: str = "Inbound Contact Form"
+    hubspot_deal_engagement_source_property: str = "engagement_source"
+    hubspot_deal_engagement_source_value: str = "Contact Initiated"
     # Pinecone vector database (optional — signal scorer degrades gracefully without it)
     pinecone_api_key: str = ""
     pinecone_environment: str = ""  # e.g. "us-east-1-aws"

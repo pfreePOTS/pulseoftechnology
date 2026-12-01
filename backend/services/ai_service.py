@@ -2308,6 +2308,9 @@ def evaluate_trend_pick(
     return result
 
 
+SUMMARY_FAILED_TEXT = "Summary generation failed. Review needed."
+
+
 def generate_topic_summary(topic: Topic, articles: list[Article], db: Session) -> str:
     """
     Use Claude Sonnet to generate an executive summary for a Topic.
@@ -2360,7 +2363,7 @@ def generate_topic_summary(topic: Topic, articles: list[Article], db: Session) -
             "[topic_summary] Parse failed or missing 'summary' key; response snippet: %r",
             snippet,
         )
-        summary_text = "Summary generation failed. Review needed."
+        summary_text = SUMMARY_FAILED_TEXT
 
     topic.summary = summary_text
     return summary_text

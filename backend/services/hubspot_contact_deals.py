@@ -1,4 +1,4 @@
-"""Push a public contact-form submission to HubSpot as a contact, company, and deal.
+"""Push a public contact-form submission to HubSpot as a contact, company, deal, and note.
 
 Subscriber newsletter sync stays in ``hubspot_sync``. This path never sets
 ``pulse_*`` properties and never adds the person to the newsletter list.
@@ -6,7 +6,10 @@ Subscriber newsletter sync stays in ``hubspot_sync``. This path never sets
 
 from __future__ import annotations
 
+import html
 import logging
+import re
+import time
 from typing import Any
 
 from hubspot.crm.companies import PublicObjectSearchRequest as CompanySearchRequest
@@ -17,6 +20,12 @@ from hubspot.crm.contacts import (
     SimplePublicObjectInputForCreate,
 )
 from hubspot.crm.deals import SimplePublicObjectInputForCreate as DealCreate
+from hubspot.crm.objects.notes import (
+    AssociationSpec,
+    PublicAssociationsForObject,
+    PublicObjectId,
+)
+from hubspot.crm.objects.notes import SimplePublicObjectInputForCreate as NoteCreate
 
 from ..config import settings
 from ..log_events import kv
@@ -176,7 +185,40 @@ def _error_text(exc: Exception) -> str:
     return str(exc)[:2000]
 
 
-def _upsert_contact(client: Any, props: dict[str, str]) -> tuple[str | None, str | None]:
+def _is_bad_request(exc: Exception) -> bool:
+    return getattr(exc, "status", None) == 400
+
+
+def _new_contact_source_properties() -> dict[str, str]:
+    pairs = (
+        (
+            settings.hubspot_new_contact_source_property,
+            settings.hubspot_contact_form_source_value,
+        ),
+        (
+            settings.hubspot_new_contact_campaign_property,
+            settings.hubspot_new_contact_campaign_value,
+        ),
+    )
+    return {
+        name.strip(): value.strip()
+        for name, value in pairs
+        if (name or "").strip() and (value or "").strip()
+    }
+
+
+def _deal_engagement_source_properties() -> dict[str, str]:
+    name = (settings.hubspot_deal_engagement_source_property or "").strip()
+    value = (settings.hubspot_deal_engagement_source_value or "").strip()
+    return {name: value} if name and value else {}
+
+
+def _upsert_contact(
+    client: Any,
+    props: dict[str, str],
+    new_contact_props: dict[str, str],
+) -> tuple[str | None, str | None, str | None]:
+    """Return (contact id, error, warning). Source fields go on brand-new contacts only."""
     try:
         found = client.crm.contacts.search_api.do_search(
             PublicObjectSearchRequest(
@@ -191,14 +233,24 @@ def _upsert_contact(client: Any, props: dict[str, str]) -> tuple[str | None, str
                 contact_id,
                 SimplePublicObjectInput(properties=props),
             )
-            return contact_id, None
+            return contact_id, None, None
+        try:
+            created = client.crm.contacts.basic_api.create(
+                SimplePublicObjectInputForCreate(properties={**props, **new_contact_props})
+            )
+            return str(created.id), None, None
+        except Exception as exc:
+            if not new_contact_props or not _is_bad_request(exc):
+                raise
+            logger.warning("[hubspot] contact_form contact source rejected: %s", exc)
+            warning = f"Contact source fields rejected: {_error_text(exc)}"
         created = client.crm.contacts.basic_api.create(
             SimplePublicObjectInputForCreate(properties=props)
         )
-        return str(created.id), None
+        return str(created.id), None, warning
     except Exception as exc:
         logger.warning("[hubspot] contact_form contact upsert failed: %s", exc)
-        return None, _error_text(exc)
+        return None, _error_text(exc), None
 
 
 def _find_or_create_company(
@@ -222,13 +274,134 @@ def _find_or_create_company(
         return None, _error_text(exc)
 
 
-def _create_deal(client: Any, props: dict[str, str]) -> tuple[str | None, str | None]:
+def _create_deal(
+    client: Any,
+    props: dict[str, str],
+    optional_props: dict[str, str],
+) -> tuple[str | None, str | None, str | None]:
+    """Return (deal id, error, warning). Drops ``optional_props`` from ``props`` if HubSpot rejects them."""
     try:
+        try:
+            created = client.crm.deals.basic_api.create(DealCreate(properties=props))
+            return str(created.id), None, None
+        except Exception as exc:
+            if not optional_props or not _is_bad_request(exc):
+                raise
+            logger.warning("[hubspot] contact_form deal engagement source rejected: %s", exc)
+            warning = f"Deal engagement source rejected: {_error_text(exc)}"
+        for key in optional_props:
+            props.pop(key, None)
         created = client.crm.deals.basic_api.create(DealCreate(properties=props))
-        return str(created.id), None
+        return str(created.id), None, warning
     except Exception as exc:
         logger.warning("[hubspot] contact_form deal create failed: %s", exc)
-        return None, _error_text(exc)
+        return None, _error_text(exc), None
+
+
+def _label_key(label: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (label or "").lower())
+
+
+def _resolve_deal_pipeline(client: Any) -> tuple[str, str, str | None]:
+    """Return (pipeline id, stage id, error). Configured ids win; otherwise match by label."""
+    pipeline_id = (settings.hubspot_contact_deal_pipeline_id or "").strip()
+    stage_id = (settings.hubspot_contact_deal_stage_id or "").strip()
+    if pipeline_id and stage_id:
+        return pipeline_id, stage_id, None
+
+    pipeline_name = (settings.hubspot_contact_deal_pipeline_name or "").strip()
+    stage_name = (settings.hubspot_contact_deal_stage_name or "").strip()
+    if not pipeline_name or not stage_name:
+        return (
+            "",
+            "",
+            (
+                "Set HUBSPOT_CONTACT_DEAL_PIPELINE_ID and HUBSPOT_CONTACT_DEAL_STAGE_ID, "
+                "or the pipeline and stage names"
+            ),
+        )
+    try:
+        pipelines = list(client.crm.pipelines.pipelines_api.get_all("deals").results or [])
+    except Exception as exc:
+        logger.warning("[hubspot] contact_form pipeline lookup failed: %s", exc)
+        return "", "", f"Could not read deal pipelines: {_error_text(exc)}"
+
+    wanted = _label_key(pipeline_name)
+    for pipeline in pipelines:
+        if _label_key(pipeline.label) not in (wanted, wanted + "pipeline"):
+            continue
+        stages = list(pipeline.stages or [])
+        for stage in stages:
+            if _label_key(stage.label) == _label_key(stage_name):
+                return str(pipeline.id), str(stage.id), None
+        found = ", ".join(str(s.label) for s in stages)
+        return "", "", f"Stage '{stage_name}' not found in '{pipeline.label}' (stages: {found})"
+    found = ", ".join(str(p.label) for p in pipelines)
+    return "", "", f"Deal pipeline '{pipeline_name}' not found (pipelines: {found})"
+
+
+_NOTE_TO_CONTACT = 202
+_NOTE_TO_DEAL = 214
+
+
+def _note_body(
+    *,
+    name: str,
+    email: str,
+    company: str,
+    phone: str | None,
+    industry: str | None,
+    role: str | None,
+    message: str,
+) -> str:
+    rows = [("Name", name), ("Email", email), ("Company", company)]
+    rows += [
+        (label, value)
+        for label, value in (("Phone", phone), ("Industry", industry), ("Role", role))
+        if value
+    ]
+    details = "<br>".join(f"{label}: {html.escape(value)}" for label, value in rows)
+    text = html.escape(message).replace("\n", "<br>")
+    return f"<p><strong>Website contact form submission</strong></p><p>{details}</p><p>{text}</p>"
+
+
+def _create_form_note(
+    client: Any,
+    *,
+    deal_id: str,
+    contact_id: str,
+    body: str,
+) -> str | None:
+    """Attach the form text as a note on the deal and contact. Returns an error, or None."""
+
+    def target(object_id: str, type_id: int) -> PublicAssociationsForObject:
+        return PublicAssociationsForObject(
+            to=PublicObjectId(id=object_id),
+            types=[
+                AssociationSpec(
+                    association_category="HUBSPOT_DEFINED",
+                    association_type_id=type_id,
+                )
+            ],
+        )
+
+    try:
+        client.crm.objects.notes.basic_api.create(
+            NoteCreate(
+                properties={
+                    "hs_timestamp": str(int(time.time() * 1000)),
+                    "hs_note_body": body,
+                },
+                associations=[
+                    target(deal_id, _NOTE_TO_DEAL),
+                    target(contact_id, _NOTE_TO_CONTACT),
+                ],
+            )
+        )
+        return None
+    except Exception as exc:
+        logger.warning("[hubspot] contact_form note create failed: %s", exc)
+        return f"Form note not created: {_error_text(exc)}"
 
 
 def _associate(
@@ -299,7 +472,11 @@ def submit_contact_form_to_hubspot(
     source: str = "contact_form",
     submission_id: int | None = None,
 ) -> bool:
-    """Create a contact, a company, and a new deal. Returns True only when the deal lands."""
+    """Create a contact, a company, a new deal, and a note with the form text.
+
+    Returns True only when the deal lands. Rejected source fields and a failed note are
+    reported in the log row's error text without failing the deal.
+    """
     email = (email or "").strip().lower()
     name = (name or "").strip()
     company_name = (company or "").strip()
@@ -308,8 +485,9 @@ def submit_contact_form_to_hubspot(
     industry = _clean(industry)
     role = _clean(role)
 
-    pipeline_id = (settings.hubspot_contact_deal_pipeline_id or "").strip()
-    stage_id = (settings.hubspot_contact_deal_stage_id or "").strip()
+    new_contact_props = _new_contact_source_properties()
+    engagement_props = _deal_engagement_source_properties()
+    warnings: list[str] = []
     contact_props = _contact_properties(
         name=name,
         email=email,
@@ -329,11 +507,12 @@ def submit_contact_form_to_hubspot(
         role=role,
         industry=industry,
         message=message,
-        pipeline_id=pipeline_id,
-        stage_id=stage_id,
+        pipeline_id="",
+        stage_id="",
     )
     payload: dict[str, Any] = {
         "contact": contact_props,
+        "new_contact_only": new_contact_props,
         "company": company_props,
         "deal": deal_props,
     }
@@ -347,6 +526,7 @@ def submit_contact_form_to_hubspot(
         deal_id: str | None = None,
         error_message: str | None = None,
     ) -> bool:
+        error_message = "; ".join(part for part in (error_message, *warnings) if part) or None
         _record(
             email=email,
             source=source,
@@ -377,7 +557,11 @@ def submit_contact_form_to_hubspot(
         )
 
     client = hubspot_sync._get_hs_client()
-    contact_id, contact_error = _upsert_contact(client, contact_props)
+    contact_id, contact_error, contact_warning = _upsert_contact(
+        client, contact_props, new_contact_props
+    )
+    if contact_warning:
+        warnings.append(contact_warning)
     if contact_error or not contact_id:
         return finish(
             "error_contact",
@@ -396,13 +580,9 @@ def submit_contact_form_to_hubspot(
     else:
         company_error = "Company name is empty"
 
-    if not pipeline_id or not stage_id:
-        missing = []
-        if not pipeline_id:
-            missing.append("HUBSPOT_CONTACT_DEAL_PIPELINE_ID")
-        if not stage_id:
-            missing.append("HUBSPOT_CONTACT_DEAL_STAGE_ID")
-        skip_message = " and ".join(missing) + " is not set"
+    pipeline_id, stage_id, pipeline_error = _resolve_deal_pipeline(client)
+    if pipeline_error:
+        skip_message = pipeline_error
         if company_error:
             skip_message = f"{skip_message}; {company_error}"
         return finish(
@@ -412,8 +592,13 @@ def submit_contact_form_to_hubspot(
             company_id=company_id,
             error_message=skip_message,
         )
+    deal_props["pipeline"] = pipeline_id
+    deal_props["dealstage"] = stage_id
+    deal_props.update(engagement_props)
 
-    deal_id, deal_error = _create_deal(client, deal_props)
+    deal_id, deal_error, deal_warning = _create_deal(client, deal_props, engagement_props)
+    if deal_warning:
+        warnings.append(deal_warning)
     if deal_error or not deal_id:
         parts = [part for part in (company_error, deal_error or "HubSpot deal id missing") if part]
         return finish(
@@ -435,6 +620,23 @@ def submit_contact_form_to_hubspot(
             deal_id=deal_id,
             error_message="; ".join(parts),
         )
+
+    note_error = _create_form_note(
+        client,
+        deal_id=deal_id,
+        contact_id=contact_id,
+        body=_note_body(
+            name=name,
+            email=email,
+            company=company_name,
+            phone=phone,
+            industry=industry,
+            role=role,
+            message=message,
+        ),
+    )
+    if note_error:
+        warnings.append(note_error)
 
     if company_id:
         company_link_error = _associate(client, "deals", deal_id, "companies", company_id)

@@ -874,6 +874,47 @@ def test_newsletter_what_to_do_fallback_is_contextual_not_generic():
     assert len([s for s in briefing["what_to_do"].split(".") if s.strip()]) <= 2
 
 
+def test_build_html_skips_deep_dives_without_recent_coverage(monkeypatch):
+    """PULSE-046: a stale topic is not printed as a deep dive full of stock filler."""
+    topics = [
+        SimpleNamespace(
+            id=i, name=f"Topic {i}", domain="AI", urgency_score=20.0 - i, summary=f"S{i}."
+        )
+        for i in range(1, 10)
+    ]
+    stale_id = 4
+    monkeypatch.setattr(
+        email_service,
+        "sort_topics_for_newsletter_profile",
+        lambda db, ts, *args, **kwargs: list(ts),
+    )
+    monkeypatch.setattr(
+        email_service,
+        "_select_articles_for_topic",
+        lambda topic, *args, **kwargs: [] if topic.id == stale_id else [object()],
+    )
+    monkeypatch.setattr(
+        email_service,
+        "_build_deep_dive_section",
+        lambda topic, *args, **kwargs: f"[DEEP {topic.name}]",
+    )
+    monkeypatch.setattr(
+        email_service,
+        "_build_quick_hits_block",
+        lambda ts: "".join(f"[QUICK {t.name}]" for t in ts),
+    )
+
+    html = email_service._build_html(
+        _sub(), topics, db=MagicMock(), hot_of_day={"hot_topic": None, "hot_article": None}
+    )
+
+    assert "[DEEP Topic 4]" not in html
+    for i in (5, 6, 7, 8):
+        assert f"[DEEP Topic {i}]" in html
+    assert "[QUICK Topic 4]" in html
+    assert "[QUICK Topic 9]" in html
+
+
 def test_welcome_rollup_keeps_space_before_industry_clause():
     html = email_service._build_welcome_rollup_html(
         now=datetime(2026, 8, 12, 12, 0, tzinfo=UTC),

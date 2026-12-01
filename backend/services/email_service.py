@@ -473,6 +473,7 @@ def _subscriber_industry_teaser(topic: Topic, subscriber: Subscriber | None) -> 
 
 
 NEWSLETTER_BRIEF_KEYS = ("what_is_it", "what_changed", "why_it_matters", "what_to_do")
+DEEP_DIVE_COUNT = 4
 
 
 def _clamp_brief_sentences(text: str | None, max_sentences: int = 3) -> str:
@@ -1398,7 +1399,7 @@ def _build_html(
         rest_topics = list(sorted_topics)
 
     top_stories = rest_topics[:3]
-    deep_dives = rest_topics[3:7]
+    deep_candidates = rest_topics[3:]
     quick_hits = rest_topics[7:]
 
     top_stories_html = _build_top_stories_block(
@@ -1412,7 +1413,11 @@ def _build_html(
 
     deep_parts = []
     if db is not None:
-        for topic in deep_dives:
+        quick_hits = []
+        for topic in deep_candidates:
+            if len(deep_parts) >= DEEP_DIVE_COUNT:
+                quick_hits.append(topic)
+                continue
             arts = _select_articles_for_topic(
                 topic, db, role_objs, article_ingested_after=ingest.deep_dive_primary
             )
@@ -1420,6 +1425,9 @@ def _build_html(
                 arts = _select_articles_for_topic(
                     topic, db, role_objs, article_ingested_after=ingest.legacy_fallback
                 )
+            if not arts:
+                quick_hits.append(topic)
+                continue
             deep_parts.append(
                 _build_deep_dive_section(
                     topic,
@@ -1432,7 +1440,7 @@ def _build_html(
                 )
             )
     else:
-        for topic in deep_dives:
+        for topic in deep_candidates[:DEEP_DIVE_COUNT]:
             deep_parts.append(
                 _build_deep_dive_section(
                     topic,

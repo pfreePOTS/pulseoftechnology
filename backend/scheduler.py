@@ -44,6 +44,19 @@ def _newsletter_job() -> None:
         db.close()
 
 
+def _topic_briefings_job() -> None:
+    """Refresh topic summaries and newsletter briefings from current coverage before the send."""
+    from .services.topic_briefings import refresh_topic_briefings
+
+    db = SessionLocal()
+    try:
+        refresh_topic_briefings(db)
+    except Exception:
+        logger.exception("Unhandled error in topic briefings job")
+    finally:
+        db.close()
+
+
 def _archive_job() -> None:
     """Daily soft-archive of articles past retention/evidence windows (05:00 UTC)."""
     from .services.archive_service import (
@@ -156,6 +169,15 @@ def schedule_hubspot_batch_job() -> None:
     )
 
 
+BRIEFING_LEAD_MINUTES = 30
+
+
+def briefing_refresh_time(send_hour: int, send_minute: int) -> tuple[int, int]:
+    """UTC (hour, minute) for the briefing refresh, ``BRIEFING_LEAD_MINUTES`` before the send."""
+    total = (send_hour * 60 + send_minute - BRIEFING_LEAD_MINUTES) % (24 * 60)
+    return total // 60, total % 60
+
+
 def schedule_newsletter_job() -> None:
     """(Re)schedule the newsletter cron from merged DB/env settings."""
     from .services.pipeline_settings import merge_pipeline_settings
@@ -173,10 +195,21 @@ def schedule_newsletter_job() -> None:
             id="daily_newsletter",
             replace_existing=True,
         )
+        brief_hour, brief_minute = briefing_refresh_time(
+            m.newsletter_send_hour_utc, m.newsletter_send_minute_utc
+        )
+        scheduler.add_job(
+            _topic_briefings_job,
+            trigger=CronTrigger(hour=brief_hour, minute=brief_minute, timezone="UTC"),
+            id="topic_briefings",
+            replace_existing=True,
+        )
         logger.info(
-            "Newsletter job scheduled — %02d:%02d UTC",
+            "Newsletter job scheduled — %02d:%02d UTC (topic briefings %02d:%02d UTC)",
             m.newsletter_send_hour_utc,
             m.newsletter_send_minute_utc,
+            brief_hour,
+            brief_minute,
         )
     finally:
         db.close()

@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     hubspot_batch_sync_minute_utc: int = Field(default=0, ge=0, le=59)
     # ILS list ID (HubSpot UI: list details) — MANUAL or SNAPSHOT list only; used after contact upsert
     hubspot_newsletter_list_id: str = ""
+    # Set only when a subscriber creates a brand-new HubSpot contact. Empty property name skips it.
+    hubspot_new_contact_source_property: str = "source"
+    hubspot_new_contact_source_value: str = "Newsletter Subscriber"
+    hubspot_new_contact_campaign_property: str = "source_campaign"
+    hubspot_new_contact_campaign_value: str = "Contact Initiated"
     # Contact-form deals. Empty values skip deal create; contact and company upserts still run.
     hubspot_contact_deal_pipeline_id: str = ""
     hubspot_contact_deal_stage_id: str = ""

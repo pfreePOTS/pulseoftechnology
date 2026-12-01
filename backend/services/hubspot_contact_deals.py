@@ -21,6 +21,7 @@ from hubspot.crm.deals import SimplePublicObjectInputForCreate as DealCreate
 from ..config import settings
 from ..log_events import kv
 from . import hubspot_sync
+from .contact_submissions import record_contact_hubspot_outcome
 
 logger = logging.getLogger(__name__)
 
@@ -296,6 +297,7 @@ def submit_contact_form_to_hubspot(
     industry: str | None = None,
     role: str | None = None,
     source: str = "contact_form",
+    submission_id: int | None = None,
 ) -> bool:
     """Create a contact, a company, and a new deal. Returns True only when the deal lands."""
     email = (email or "").strip().lower()
@@ -354,6 +356,15 @@ def submit_contact_form_to_hubspot(
             hubspot_company_id=company_id,
             hubspot_deal_id=deal_id,
             payload=payload,
+            error_message=error_message,
+        )
+        record_contact_hubspot_outcome(
+            submission_id,
+            operation=operation,
+            success=success,
+            contact_id=contact_id,
+            company_id=company_id,
+            deal_id=deal_id,
             error_message=error_message,
         )
         return success

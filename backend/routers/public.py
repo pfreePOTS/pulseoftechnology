@@ -27,6 +27,10 @@ from ..services.ai_service import (
     generate_everyone_overview,
     generate_path_synthesis,
 )
+from ..services.contact_submissions import (
+    create_contact_submission,
+    record_contact_notification,
+)
 from ..services.domain_registry import pickable_domains, validate_subscriber_domain_slugs
 from ..services.email_service import send_contact_form_notification
 from ..services.hubspot_contact_deals import submit_contact_form_to_hubspot
@@ -645,6 +649,12 @@ def subscribe(
     )
 
 
+def _notify_contact_submission(submission_id: int | None, **fields: str | None) -> None:
+    result = send_contact_form_notification(**fields)
+    sent, error = result if isinstance(result, tuple) else (bool(result), None)
+    record_contact_notification(submission_id, sent, error)
+
+
 @router.post("/contact", response_model=ContactResponse, status_code=201)
 @limiter.limit("5/minute")
 def contact(
@@ -673,9 +683,28 @@ def contact(
             detail="Please complete the security check and try again.",
         )
 
+    ip = client_ip(request)
+    user_agent = request.headers.get("user-agent")
+    referer = request.headers.get("referer")
+    origin = request.headers.get("origin")
+    submission_id = create_contact_submission(
+        name=payload.name,
+        email=payload.email,
+        company=payload.company,
+        message=payload.message,
+        phone=payload.phone,
+        industry=payload.industry,
+        role=payload.role,
+        client_ip=ip,
+        user_agent=user_agent,
+        referer=referer,
+        origin=origin,
+    )
+
     logger.info(
         "[contact] inbound submission %s",
         kv(
+            submission_id=submission_id if submission_id is not None else "unsaved",
             contact_name=payload.name,
             contact_email=payload.email,
             contact_company=payload.company,
@@ -683,13 +712,16 @@ def contact(
             contact_industry=payload.industry or "",
             contact_role=payload.role or "",
             contact_message_chars=len(payload.message),
-            client_ip=client_ip(request),
+            client_ip=ip,
+            user_agent=user_agent or "",
+            referer=referer or "",
         ),
     )
 
     background_tasks.add_task(
         partial(
-            send_contact_form_notification,
+            _notify_contact_submission,
+            submission_id,
             name=payload.name,
             email=payload.email,
             company=payload.company,
@@ -709,6 +741,7 @@ def contact(
         industry=payload.industry,
         role=payload.role,
         source="contact_form",
+        submission_id=submission_id,
     )
 
     return ContactResponse(message="Thanks — we'll be in touch within one business day.")

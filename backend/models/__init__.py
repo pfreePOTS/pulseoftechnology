@@ -3,6 +3,7 @@ from .admin_user import AdminUser
 from .agent_run import AgentRun
 from .article import Article, ArticleStatus
 from .classification_feedback import ClassificationFeedback
+from .contact_submission import ContactSubmission
 from .content import ContentItem
 from .domain import (
     Domain,
@@ -31,6 +32,7 @@ __all__ = [
     "Article",
     "ArticleStatus",
     "ClassificationFeedback",
+    "ContactSubmission",
     "Domain",
     "DomainStatus",
     "DomainHealthSnapshot",

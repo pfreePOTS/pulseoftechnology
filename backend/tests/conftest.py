@@ -52,7 +52,11 @@ def _noop_hubspot_background_sync(request: pytest.FixtureRequest):
         patch("backend.services.hubspot_sync.sync_subscriber_to_hubspot", return_value=True),
         patch("backend.routers.public.submit_contact_form_to_hubspot", return_value=True),
     ):
-        yield
+        if "test_contact_submissions" in path:
+            yield
+            return
+        with patch("backend.routers.public.create_contact_submission", return_value=None):
+            yield
 
 
 @pytest.fixture(autouse=True)

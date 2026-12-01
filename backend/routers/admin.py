@@ -44,6 +44,7 @@ from ..models.admin_user import AdminUser
 from ..models.agent_run import AgentRun
 from ..models.article import Article, ArticleStatus
 from ..models.classification_feedback import ClassificationFeedback
+from ..models.contact_submission import ContactSubmission
 from ..models.content import ContentItem
 from ..models.hubspot_sync_log import HubSpotSyncLog
 from ..models.prompt import PromptProposal, PromptTemplate
@@ -3594,6 +3595,68 @@ def hubspot_logs(
     total = q.count()
     rows = q.order_by(HubSpotSyncLog.created_at.desc()).offset(offset).limit(limit).all()
     return HubSpotLogsResponse(total=total, logs=list(rows))
+
+
+class ContactSubmissionOut(BaseModel):
+    id: int
+    created_at: datetime
+    source: str
+    name: str
+    email: str
+    company: str
+    phone: str | None
+    industry: str | None
+    role: str | None
+    message: str
+    client_ip: str | None
+    user_agent: str | None
+    referer: str | None
+    origin: str | None
+    notification_sent: bool | None
+    notification_error: str | None
+    hubspot_operation: str | None
+    hubspot_success: bool | None
+    hubspot_contact_id: str | None
+    hubspot_company_id: str | None
+    hubspot_deal_id: str | None
+    hubspot_error: str | None
+
+    model_config = {"from_attributes": True}
+
+
+class ContactSubmissionsResponse(BaseModel):
+    total: int
+    submissions: list[ContactSubmissionOut]
+
+
+@router.get("/hubspot/contact-submissions", response_model=ContactSubmissionsResponse)
+def contact_submissions_list(
+    db: Session = Depends(get_db),
+    q: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _: AdminUser = Depends(require_admin),
+):
+    query = db.query(ContactSubmission)
+    term = (q or "").strip()
+    if term:
+        like = f"%{term}%"
+        query = query.filter(
+            or_(
+                ContactSubmission.name.ilike(like),
+                ContactSubmission.email.ilike(like),
+                ContactSubmission.company.ilike(like),
+                ContactSubmission.message.ilike(like),
+            )
+        )
+    total = query.count()
+    rows = (
+        query.order_by(ContactSubmission.created_at.desc(), ContactSubmission.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return ContactSubmissionsResponse(total=total, submissions=list(rows))
 
 
 @router.post("/hubspot/test-connection")

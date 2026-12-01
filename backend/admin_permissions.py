@@ -23,6 +23,7 @@ PAGE_SLUG_BY_HREF: dict[str, str] = {
     "/admin/sources": "sources",
     "/admin/subscribers": "subscribers",
     "/admin/hubspot": "hubspot",
+    "/admin/contact-submissions": "hubspot",
     "/admin/roles": "roles",
     "/admin/library": "library",
     "/admin/jobs": "jobs",

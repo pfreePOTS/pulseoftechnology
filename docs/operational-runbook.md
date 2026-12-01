@@ -93,7 +93,7 @@ Application logs use grep-friendly prefixes on important paths:
 |--------|----------|
 | `[auth]` | Login success/failure, logout, forbidden admin routes |
 | `[subscribe]` | Signup, reactivate, unsubscribe, preferences |
-| `[contact]` | Inbound contact form metadata |
+| `[contact]` | Inbound contact form fields and `submission_id` (message text lives in `contact_submissions`, not logs) |
 | `[hubspot]` | Contact-form CRM push (contact, company, deal) |
 | `[job]` | Scheduled/manual ingest, newsletter, HubSpot batch |
 | `[recommended-path]` / `[everyone-overview]` | Public LLM route latency and counts |
@@ -122,6 +122,8 @@ Operational log coverage is tested in `backend/tests/test_logging.py` and `backe
 ## 9. Contact form → HubSpot deals
 
 `POST /api/contact` still emails `CONTACT_FORM_TO_EMAIL`. After a real submission (honeypot left blank) the API also pushes the person to HubSpot in the background. That push is independent of the email: the visitor still gets a thank-you if HubSpot fails, and the attempt is a row on **Admin → HubSpot** (`source=contact_form`).
+
+Every real submission is first saved to the `contact_submissions` table: all form fields including the full message, client IP, user agent, referer, and origin. The email result (`notification_sent` / `notification_error`) and the HubSpot result (operation, contact/company/deal ids, error) are written back to the same row. Read and search them on **Admin → Contact form** (`/admin/contact-submissions`, same permission as HubSpot). If the save fails, the email and HubSpot push still run and the `[contact]` log line shows `submission_id=unsaved`. Submissions from before 2026-11-30 were recovered from `hubspot_sync_logs` by the migration and are marked `source=hubspot_log_backfill` (no IP or browser for those).
 
 Each submission:
 

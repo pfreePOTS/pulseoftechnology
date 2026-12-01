@@ -23,6 +23,7 @@ export const ADMIN_NAV: readonly AdminNavItem[] = [
   { label: "Manage Sources", href: "/admin/sources", slug: "sources" },
   { label: "Subscribers", href: "/admin/subscribers", slug: "subscribers" },
   { label: "HubSpot", href: "/admin/hubspot", slug: "hubspot" },
+  { label: "Contact form", href: "/admin/contact-submissions", slug: "hubspot" },
   { label: "Role Profiles", href: "/admin/roles", slug: "roles" },
   { label: "Content Library", href: "/admin/library", slug: "library" },
   { label: "System Jobs", href: "/admin/jobs", slug: "jobs" },

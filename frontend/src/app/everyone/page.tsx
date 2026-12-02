@@ -6,6 +6,7 @@ import GlobalFooter from "@/components/GlobalFooter";
 import GlobalHeader from "@/components/GlobalHeader";
 import JsonLd from "@/components/JsonLd";
 import { breadcrumbSchema } from "@/lib/schema";
+import { formatSiteDate, getSiteTimezone } from "@/lib/siteDate";
 import { ssrFetchJson } from "@/lib/ssrPublicApi";
 
 const DESCRIPTION =
@@ -27,13 +28,6 @@ export const metadata: Metadata = {
     description: DESCRIPTION,
   },
 };
-
-// Server-formatted date so SSR/CSR markup matches and we never hydration-mismatch.
-const OVERVIEW_DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
-  month: "long",
-  day: "numeric",
-  year: "numeric",
-});
 
 type OverviewTopic = {
   id: number;
@@ -93,8 +87,12 @@ async function fetchOverview(): Promise<OverviewPayload | null> {
 }
 
 export default async function EveryonePage() {
-  const data = await fetchOverview();
-  const today = OVERVIEW_DATE_FORMAT.format(new Date());
+  const [data, timeZone] = await Promise.all([fetchOverview(), getSiteTimezone()]);
+  const today = formatSiteDate(new Date(), timeZone, {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
 
   const stats = data?.stats;
   const synthesisHtml = data?.synthesis_html ?? "";

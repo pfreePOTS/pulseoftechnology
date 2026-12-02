@@ -9,7 +9,7 @@ import SubscribeWizard from "@/components/SubscribeWizard";
 import GlobalFooter from "@/components/GlobalFooter";
 import GlobalHeader from "@/components/GlobalHeader";
 import { type RadarTopic } from "@/components/RadarChart";
-import { formatStoryDateUtc } from "@/lib/formatStoryDateUtc";
+import { formatSiteDate, formatStoryDate, getSiteTimezone } from "@/lib/siteDate";
 import { ssrFetchJson } from "@/lib/ssrPublicApi";
 import { API_BASE } from "@/lib/api";
 import JsonLd from "@/components/JsonLd";
@@ -66,32 +66,29 @@ async function getPublishedTopics(): Promise<RadarTopic[]> {
   return data ?? [];
 }
 
-async function getTrackedArticles(): Promise<TrackedArticle[]> {
+async function getTrackedArticles(timeZone: string): Promise<TrackedArticle[]> {
   const data = await ssrFetchJson<TrackedArticleApi[]>(
     "/api/articles/tracked?limit=12",
   );
   if (!data) return [];
   return data.map((row) => ({
     ...row,
-    displayDate: formatStoryDateUtc(row.published_at ?? row.ingested_at),
+    displayDate: formatStoryDate(row.published_at ?? row.ingested_at, timeZone),
   }));
 }
 
-/** Server-formatted "Updated" date for the radar title. Computed once per
- *  request (page is `cache: "no-store"` upstream) and passed to the client
- *  RadarSection as a string so SSR/CSR rendering stays identical. */
-const RADAR_UPDATED_FORMAT = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
-
 export default async function RadarPage() {
+  const timeZone = await getSiteTimezone();
   const [topics, trackedArticles] = await Promise.all([
     getPublishedTopics(),
-    getTrackedArticles(),
+    getTrackedArticles(timeZone),
   ]);
-  const lastUpdated = RADAR_UPDATED_FORMAT.format(new Date());
+  /** Server-formatted so the client RadarSection gets an identical string on SSR and hydration. */
+  const lastUpdated = formatSiteDate(new Date(), timeZone, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 
   return (
     <div className="flex min-h-screen flex-col bg-white text-gray-900">

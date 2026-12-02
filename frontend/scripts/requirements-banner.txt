@@ -1,2 +1,3 @@
 # One-off tooling to (re)generate synthesis card banner JPEGs. Not used by Next build.
-pillow>=10.0,<12
+# Pillow 13 is the first release that clears the 2026 image-parser advisories.
+pillow>=13,<14

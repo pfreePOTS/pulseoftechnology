@@ -454,7 +454,9 @@ function TrendDiscoveryInner() {
   const articlesLoadedRef = useRef<Set<number>>(new Set());
   const loadTopicsRequestRef = useRef(0);
   const selectedTopicIdRef = useRef<number | null>(null);
-  selectedTopicIdRef.current = selectedTopicId;
+  useEffect(() => {
+    selectedTopicIdRef.current = selectedTopicId;
+  }, [selectedTopicId]);
 
   const statusParam =
     tab === "pending" ? "pending" : tab === "watching" ? "watched" : "selected";

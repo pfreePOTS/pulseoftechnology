@@ -18,7 +18,8 @@ def generate_mfa_code() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
-def _dev_code_allowed() -> bool:
+def dev_code_allowed() -> bool:
+    """Fixed OTP is accepted only outside staging and production."""
     env = settings.environment.strip().lower()
     return env not in {"production", "staging"} and bool(settings.admin_mfa_dev_code.strip())
 
@@ -66,7 +67,7 @@ def _code_matches(row: AdminMfaChallenge, code: str) -> bool:
     cleaned = code.strip()
     if verify_password(cleaned, row.code_hash):
         return True
-    if _dev_code_allowed() and cleaned == settings.admin_mfa_dev_code.strip():
+    if dev_code_allowed() and cleaned == settings.admin_mfa_dev_code.strip():
         return True
     return False
 

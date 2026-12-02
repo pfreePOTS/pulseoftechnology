@@ -1,6 +1,7 @@
 import logging
 import re
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -92,6 +93,9 @@ class Settings(BaseSettings):
     api_base_url: str = "http://localhost:8000"
     # Public Next.js site (radar home) for “dig deeper” links; no trailing slash
     public_site_url: str = "http://localhost:3100"
+    # IANA zone for dates shown on the public site (e.g. radar "Updated"). Served by
+    # GET /api/public/site-settings. Scheduler cron times stay in UTC.
+    site_timezone: str = "America/New_York"
     # Full URL to logo image for email (<img src>). If empty, built-in HTML uses a text wordmark only.
     # Use a public HTTPS URL in production — localhost images do not load in most email clients.
     newsletter_logo_url: str = ""
@@ -167,6 +171,16 @@ class Settings(BaseSettings):
         if v is None or not isinstance(v, str):
             return v
         return _normalize_mistaken_pulse_db_role(v.strip())
+
+    @field_validator("site_timezone")
+    @classmethod
+    def site_timezone_must_be_iana(cls, v: str) -> str:
+        name = (v or "").strip()
+        try:
+            ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"SITE_TIMEZONE must be an IANA zone name, got {v!r}") from exc
+        return name
 
     @field_validator("sendgrid_newsletter_template_id", mode="before")
     @classmethod

@@ -11,6 +11,7 @@ from pydantic import BaseModel, field_validator, model_validator
 from sqlalchemy import and_, exists, func
 from sqlalchemy.orm import Session, joinedload
 
+from ..config import settings
 from ..database import get_db
 from ..log_events import client_ip, kv
 from ..models.article import Article, ArticleStatus
@@ -424,6 +425,12 @@ def list_public_domains(db: Session = Depends(get_db)):
         )
         for d in rows
     ]
+
+
+@router.get("/public/site-settings")
+def get_public_site_settings() -> dict[str, str]:
+    """Display settings for the public site (IANA timezone for rendered dates)."""
+    return {"timezone": settings.site_timezone}
 
 
 @router.get("/roles", response_model=list[RolePublic])

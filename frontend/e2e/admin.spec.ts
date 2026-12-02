@@ -18,7 +18,7 @@ test.describe("Admin console", () => {
   test("logout returns to login page", async ({ page }) => {
     await loginAsAdmin(page);
     await logoutFromAdmin(page);
-    await expect(page.getByRole("heading", { name: /^Admin$/i })).toBeVisible();
+    await expect(page.getByTestId("admin-login-email")).toBeVisible();
   });
 
   test("unauthenticated /admin redirects to login", async ({ page }) => {

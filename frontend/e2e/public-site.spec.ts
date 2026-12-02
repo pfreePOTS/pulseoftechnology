@@ -21,7 +21,9 @@ test.describe("Marketing / public pages", () => {
         name: /A People-First Philosophy/i,
       }),
     ).toBeVisible();
-    await expect(page.getByRole("link", { name: /Pulse of Technology/i })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /Pulse of Technology/i }).first(),
+    ).toBeVisible();
   });
 
   test("radar page shows explorer CTAs and newsletter section heading", async ({ page }) => {
@@ -50,7 +52,6 @@ test.describe("Marketing / public pages", () => {
     );
 
     await page.goto("/admin/login");
-    await expect(page.getByRole("heading", { name: /^Admin$/i })).toBeVisible();
     await expect(page.getByTestId("admin-login-email")).toBeVisible();
     await expect(page.getByTestId("admin-login-password")).toBeVisible();
     await expect(page.getByTestId("admin-login-submit")).toBeVisible();

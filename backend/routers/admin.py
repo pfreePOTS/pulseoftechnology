@@ -250,7 +250,7 @@ def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)
         )
     _challenge, code, mfa_token = admin_mfa_service.create_challenge(db, user)
     emailed = send_admin_mfa_code_email(user.email, code)
-    if not emailed:
+    if not emailed and not admin_mfa_service.dev_code_allowed():
         admin_mfa_service.invalidate_open_challenges(db, user.id)
         db.commit()
         logger.warning(
@@ -260,6 +260,11 @@ def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Could not send verification email. Try again shortly.",
+        )
+    if not emailed:
+        logger.warning(
+            "[auth] mfa_email_skipped %s",
+            kv(user_id=user.id, email=user.email, ip=ip, reason="dev_code"),
         )
     logger.info(
         "[auth] mfa_challenge_sent %s",
@@ -311,7 +316,7 @@ def login_mfa_resend(
         )
     _challenge, code, mfa_token = admin_mfa_service.create_challenge(db, user)
     emailed = send_admin_mfa_code_email(user.email, code)
-    if not emailed:
+    if not emailed and not admin_mfa_service.dev_code_allowed():
         admin_mfa_service.invalidate_open_challenges(db, user.id)
         db.commit()
         logger.warning(
@@ -321,6 +326,11 @@ def login_mfa_resend(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Could not send verification email. Try again shortly.",
+        )
+    if not emailed:
+        logger.warning(
+            "[auth] mfa_resend_email_skipped %s",
+            kv(user_id=user.id, email=user.email, ip=ip, reason="dev_code"),
         )
     logger.info(
         "[auth] mfa_challenge_resent %s",

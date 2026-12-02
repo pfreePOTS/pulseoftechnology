@@ -1,5 +1,7 @@
 """Admin JWT login, session, and protected routes."""
 
+from unittest.mock import patch
+
 import jwt
 import pytest
 
@@ -79,6 +81,27 @@ def test_password_alone_requires_mfa_and_sets_no_session(client):
     assert data.get("mfa_token")
     assert "access_token" not in data
     assert client.get("/api/admin/session").json()["authenticated"] is False
+
+
+def test_dev_mfa_code_lets_login_continue_when_email_is_not_sent(client):
+    with patch("backend.routers.admin.send_admin_mfa_code_email", return_value=False):
+        r = client.post(
+            "/api/admin/login",
+            json={"email": "pulseoneadmin@pulseone.local", "password": settings.admin_password},
+        )
+    assert r.status_code == 200, r.text
+    assert r.json().get("mfa_required") is True
+    assert r.json().get("mfa_token")
+
+
+def test_login_503_when_email_fails_without_dev_code(client, monkeypatch):
+    monkeypatch.setattr(settings, "admin_mfa_dev_code", "")
+    with patch("backend.routers.admin.send_admin_mfa_code_email", return_value=False):
+        r = client.post(
+            "/api/admin/login",
+            json={"email": "pulseoneadmin@pulseone.local", "password": settings.admin_password},
+        )
+    assert r.status_code == 503
 
 
 def test_login_returns_jwt_and_sets_cookie(client):
